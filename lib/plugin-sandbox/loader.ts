@@ -18,6 +18,8 @@ import { useEmailStore } from '@/stores/email-store';
 import { emailToReadView } from '../plugin-projection';
 import { verifyBundle } from './bundle-integrity';
 import { downloadManagedBundle, fetchFrameSignature } from './bundle-fetch';
+import { serverKeyIsPinned } from './bundle-signing';
+import { pinnedSigningKeys } from './pinned-signing-keys';
 import { createBackgroundInstance, forEachInstance, snapshotRegionalSettings, type InitDoneInfo, type RegionalSnapshot } from './host-bridge';
 import { resolvePluginTier } from './tier';
 import { privilegedFramePlace } from './frame-origin';
@@ -47,6 +49,9 @@ import { rememberDeclaredHooks } from '../plugin-send-guards';
 import type { SlotName } from '../plugin-types';
 import { PLUGIN_REFUSED_ERROR, pluginAllowed } from '../outgoing-hosts';
 import { PLUGIN_POLICY_REFUSED_ERROR, pluginMayRunByDesktopPolicy } from '../desktop/policy';
+
+/** Why a privileged plugin did not start under a pin the server's key is not in. */
+export const PINNED_KEY_MISMATCH_ERROR = 'The server signs plugins with a key this webmail does not trust, so privileged plugins stay off. Ask the administrator.';
 
 // ─── Hook-bus lookup (one flat map for name → bus) ────────────
 
@@ -123,7 +128,11 @@ async function getBundleCode(plugin: InstalledPlugin): Promise<{ code: string; h
   // case, signature- and hash-checked, and cached again. User-uploaded
   // bundles only ever existed in this browser, so reinstalling is the only
   // way back for those.
-  const cached = await readCachedBundle(plugin);
+  // A build that pins its signing keys runs managed bundles only straight
+  // from a verified download: the copy in IndexedDB carries no signature,
+  // and may predate the pin (pinned-signing-keys.ts). The bundle route
+  // answers a revalidation with 304, so this costs little.
+  const cached = plugin.managed && pinnedSigningKeys() ? null : await readCachedBundle(plugin);
   if (cached) {
     try {
       return { code: cached, hash: await verifyBundle(cached, plugin.bundleHash) };
@@ -319,6 +328,13 @@ async function startSandboxedPlugin(plugin: InstalledPlugin, retried = false): P
         const error = 'Privileged plugins need the webmail to be opened by its host name, not by IP address';
         storeAccessor?.setPluginStatus(plugin.id, 'error', error);
         console.error(`[plugin-sandbox] "${plugin.id}" not started: ${error}`);
+        return;
+      }
+      // With pinned signing keys, a server whose key is not pinned has had
+      // it replaced: nothing it signs is trusted with the user's keys.
+      if (!(await serverKeyIsPinned())) {
+        storeAccessor?.setPluginStatus(plugin.id, 'error', PINNED_KEY_MISMATCH_ERROR);
+        console.error(`[plugin-sandbox] "${plugin.id}" not started: ${PINNED_KEY_MISMATCH_ERROR}`);
         return;
       }
     }

@@ -304,6 +304,37 @@ describe('plugin sandbox runtime on the plugin origin', () => {
     expect(marker.__sandboxBundleRan).toBeUndefined();
   });
 
+  // A build that pins its signing keys (pinned-signing-keys.ts) does not take
+  // the server's word for the key either.
+  describe('with pinned signing keys', () => {
+    afterEach(() => { vi.unstubAllEnvs(); });
+
+    it('runs a bundle signed by a pinned key', async () => {
+      vi.stubEnv('NEXT_PUBLIC_PLUGIN_SIGNING_KEYS', `${rawKey(generateKeyPairSync('ed25519').publicKey)},${rawKey(server.publicKey)}`);
+      nameHost(WEBMAIL_ORIGIN);
+      nameKey();
+      framed = true;
+      await mountRuntime();
+
+      post(hostWindow, WEBMAIL_ORIGIN, signedInit(sign(PREFIX + BUNDLE)));
+      await settle();
+      expect(marker.__sandboxBundleRan).toBe(HOST_ORIGIN);
+    });
+
+    it('runs nothing when the server names a key that is not pinned', async () => {
+      vi.stubEnv('NEXT_PUBLIC_PLUGIN_SIGNING_KEYS', rawKey(generateKeyPairSync('ed25519').publicKey));
+      nameHost(WEBMAIL_ORIGIN);
+      nameKey();
+      framed = true;
+      await mountRuntime();
+
+      post(hostWindow, WEBMAIL_ORIGIN, signedInit(sign(PREFIX + BUNDLE)));
+      await settle();
+      expect(marker.__sandboxBundleRan).toBeUndefined();
+      expect(initErrors()).toEqual(['The server signs plugins with a key this webmail does not trust']);
+    });
+  });
+
   // The frame's own origin is the plugin origin: a page there is not the host.
   it.each([HOST_ORIGIN, ATTACKER_ORIGIN, 'null'])('ignores its parent posting from %s', async (origin) => {
     nameHost(WEBMAIL_ORIGIN);

@@ -28,6 +28,7 @@ import type {
   RegionalSnapshot,
 } from './protocol';
 import { BUNDLE_KEY_META, FRAME_BUNDLE_SIGNATURE_PREFIX, HOST_ORIGIN_META } from './protocol';
+import { isPinnedKey, pinnedSigningKeys } from './pinned-signing-keys';
 import { themeSnapshotToCSS, type ThemeSnapshot } from './host-theme';
 import { backgroundReactDom, backgroundUiKit } from './ui-kit/background-kit';
 import { initFloatingDropdownBridge, dispatchFloatingDropdownEvent } from './ui-kit/floating-dropdown-bridge';
@@ -1788,11 +1789,16 @@ function base64Bytes(value: string): Uint8Array<ArrayBuffer> {
 /**
  * Throws unless `signature` is the server's over this bundle, for a
  * privileged frame (FRAME_BUNDLE_SIGNATURE_PREFIX). The key is the one the
- * server wrote into this document, not one the host page names.
+ * server wrote into this document, not one the host page names, and in a
+ * build that pins its signing keys it must be one of them.
  */
 async function assertBundleSigned(code: string, signature: string | undefined): Promise<void> {
   const key = document.querySelector(`meta[name="${BUNDLE_KEY_META}"]`)?.getAttribute('content');
   if (!key || !signature) throw new Error('A frame on the plugin origin only runs a bundle the server signed for it, and none was given');
+  const pinned = pinnedSigningKeys();
+  if (pinned && !isPinnedKey(base64Bytes(key), pinned)) {
+    throw new Error('The server signs plugins with a key this webmail does not trust');
+  }
   let signed: boolean;
   try {
     const publicKey = await crypto.subtle.importKey('raw', base64Bytes(key), { name: 'Ed25519' }, false, ['verify']);

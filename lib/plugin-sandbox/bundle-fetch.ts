@@ -11,6 +11,7 @@
 
 import { apiFetch } from '@/lib/browser-navigation';
 import { verifySignature } from './bundle-signing';
+import { pinnedSigningKeys } from './pinned-signing-keys';
 import { FRAME_SIGNATURE_HEADER } from './protocol';
 
 export function bundleUrl(pluginId: string, bundleHash?: string | null): string {
@@ -81,9 +82,11 @@ export async function downloadManagedBundle(
     if (!ok) {
       throw new Error(`Refusing the bundle for plugin "${pluginId}": signature verification failed`);
     }
-  } else if (opts.requireSignature) {
+  } else if (opts.requireSignature || pinnedSigningKeys()) {
     // A privileged plugin runs with full access to the app; it only loads
-    // with a signature made when the admin installed it.
+    // with a signature made when the admin installed it. A build that pins
+    // its signing keys (pinned-signing-keys.ts) asks the same of every
+    // managed bundle.
     throw new Error(`Refusing the bundle for plugin "${pluginId}": it is not signed`);
   } else {
     console.warn(`[plugin-bundle] Bundle for "${pluginId}" has no Ed25519 signature; loading without it`);
